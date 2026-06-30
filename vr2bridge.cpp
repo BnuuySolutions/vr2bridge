@@ -160,6 +160,7 @@ private:
             case PKT_FILE_START: handle_file_start(buffer, payload_read); break;
             case PKT_FILE_DATA:  handle_file_data(buffer, payload_read); break;
             case PKT_FILE_END:   handle_file_end(); break;
+            case PKT_DOWNLOAD_REQ: handle_download_req(buffer, payload_read); break;
         }
     }
 
@@ -268,7 +269,51 @@ private:
         }
     }
 
-    void send_packet(uint8_t type, uint32_t session_id, const uint8_t *payload, uint16_t len) {
+    void handle_download_req(uint8_t* buffer, ssize_t payload_read) {
+        if (payload_read <= 0) {
+            send_packet(PKT_FILE_ERR, 0, (const uint8_t*)"Empty remote path", 17);
+            return;
+        }
+        buffer[payload_read] = '\0';
+        std::string remote_path((char*)buffer);
+        
+        FILE* file = fopen(remote_path.c_str(), "rb");
+        if (!file) {
+            std::string err_msg = "Failed to open file: " + std::string(strerror(errno));
+            send_packet(PKT_FILE_ERR, 0, (const uint8_t*)err_msg.c_str(), err_msg.length());
+            return;
+        }
+
+        if (!send_packet(PKT_FILE_START, 0, nullptr, 0)) {
+            fclose(file);
+            return;
+        }
+
+        uint8_t file_buf[MAX_PAYLOAD_SIZE];
+        while (true) {
+            size_t bytes_read = fread(file_buf, 1, sizeof(file_buf), file);
+            if (bytes_read > 0) {
+                if (!send_packet(PKT_FILE_DATA, 0, file_buf, static_cast<uint16_t>(bytes_read))) {
+                    fclose(file);
+                    return;
+                }
+            }
+            if (bytes_read < sizeof(file_buf)) {
+                if (ferror(file)) {
+                    std::string err_msg = "Error reading file";
+                    send_packet(PKT_FILE_ERR, 0, (const uint8_t*)err_msg.c_str(), err_msg.length());
+                    fclose(file);
+                    return;
+                }
+                break;
+            }
+        }
+
+        fclose(file);
+        send_packet(PKT_FILE_END, 0, nullptr, 0);
+    }
+
+    bool send_packet(uint8_t type, uint32_t session_id, const uint8_t *payload, uint16_t len) {
         PacketHeader hdr = {PKT_MAGIC, type, len, session_id};
         struct iovec iov[2];
         iov[0].iov_base = &hdr;
@@ -277,9 +322,9 @@ private:
         if (len > 0 && payload != NULL) {
             iov[1].iov_base = (void *)payload;
             iov[1].iov_len = len;
-            if (writev(usb_fd, iov, 2) < 0) {}
+            return writev(usb_fd, iov, 2) >= 0;
         } else {
-            if (writev(usb_fd, iov, 1) < 0) {}
+            return writev(usb_fd, iov, 1) >= 0;
         }
     }
 

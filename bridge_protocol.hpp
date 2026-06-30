@@ -22,7 +22,8 @@ enum PacketType : uint8_t {
     PKT_FILE_START = 10,
     PKT_FILE_DATA = 11,
     PKT_FILE_END = 12,
-    PKT_FILE_ERR = 13
+    PKT_FILE_ERR = 13,
+    PKT_DOWNLOAD_REQ = 14
 };
 
 #define PKT_MAGIC 0xA5
