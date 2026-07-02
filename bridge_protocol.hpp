@@ -27,5 +27,5 @@ enum PacketType : uint8_t {
 };
 
 #define PKT_MAGIC 0xA5
-#define WORKING_BUFFER_SIZE 4096
+#define WORKING_BUFFER_SIZE 0x4000
 #define MAX_PAYLOAD_SIZE (WORKING_BUFFER_SIZE - sizeof(PacketHeader))
