@@ -1,4 +1,5 @@
 #include "bridge_protocol.hpp"
+#include "mod_loader.hpp"
 
 #include <algorithm>
 #include <errno.h>
@@ -78,6 +79,7 @@ private:
 
     uint32_t next_session_id = 1;
     std::map<uint32_t, Session> sessions;
+    ModLoader mod_loader;
 
     bool setup_pty(Session& sess) {
         const char *pty_chars = "0123456789abcdef";
@@ -161,6 +163,9 @@ private:
             case PKT_FILE_DATA:  handle_file_data(buffer, payload_read); break;
             case PKT_FILE_END:   handle_file_end(); break;
             case PKT_DOWNLOAD_REQ: handle_download_req(buffer, payload_read); break;
+            case PKT_MOD_LOAD:   handle_mod_load(buffer, payload_read); break;
+            case PKT_MOD_UNLOAD: handle_mod_unload(buffer, payload_read); break;
+            case PKT_MOD_LIST:   handle_mod_list(buffer, payload_read); break;
         }
     }
 
@@ -311,6 +316,53 @@ private:
 
         fclose(file);
         send_packet(PKT_FILE_END, 0, nullptr, 0);
+    }
+
+    static bool parse_mod_packet(uint8_t* buffer, ssize_t len, std::string& target, std::string& arg) {
+        if (len < static_cast<ssize_t>(sizeof(ModPacketHeader))) return false;
+        const auto* mhdr = reinterpret_cast<const ModPacketHeader*>(buffer);
+        size_t needed = sizeof(ModPacketHeader) + mhdr->target_len + mhdr->arg_len;
+        if (static_cast<size_t>(len) < needed) return false;
+        const char* data = reinterpret_cast<const char*>(buffer + sizeof(ModPacketHeader));
+        target.assign(data, mhdr->target_len);
+        arg.assign(data + mhdr->target_len, mhdr->arg_len);
+        return true;
+    }
+
+    void send_mod_resp(bool ok, const std::string& msg) {
+        size_t n = std::min(msg.size(), static_cast<size_t>(MAX_PAYLOAD_SIZE));
+        send_packet(PKT_MOD_RESP, ok ? 0 : 1, reinterpret_cast<const uint8_t*>(msg.data()), static_cast<uint16_t>(n));
+    }
+
+    void handle_mod_load(uint8_t* buffer, ssize_t payload_read) {
+        std::string target, path;
+        if (!parse_mod_packet(buffer, payload_read, target, path)) {
+            send_mod_resp(false, "[-] Malformed MOD_LOAD payload\n");
+            return;
+        }
+        std::string resp;
+        bool ok = mod_loader.load(target, path, resp);
+        send_mod_resp(ok, resp);
+    }
+
+    void handle_mod_unload(uint8_t* buffer, ssize_t payload_read) {
+        std::string target, query;
+        if (!parse_mod_packet(buffer, payload_read, target, query)) {
+            send_mod_resp(false, "[-] Malformed MOD_UNLOAD payload\n");
+            return;
+        }
+        std::string resp;
+        bool ok = mod_loader.unload(target, query, resp);
+        send_mod_resp(ok, resp);
+    }
+
+    void handle_mod_list(uint8_t* buffer, ssize_t payload_read) {
+        std::string target, unused;
+        if (!parse_mod_packet(buffer, payload_read, target, unused)) {
+            send_mod_resp(false, "[-] Malformed MOD_LIST payload\n");
+            return;
+        }
+        send_mod_resp(true, mod_loader.list(target));
     }
 
     bool send_packet(uint8_t type, uint32_t session_id, const uint8_t *payload, uint16_t len) {
